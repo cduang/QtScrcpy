@@ -163,6 +163,14 @@ Dialog::Dialog(QWidget *parent) : QWidget(parent), ui(new Ui::Widget)
                     ui->serialBox->addItem(item);
                     ui->connectedPhoneList->addItem(Config::getInstance().getNickName(item) + "-" + item);
                 }
+                // 自动群控：adb devices 返回后，把所有已连接设备自动接入大屏并启动服务
+                if (m_autoWallPending) {
+                    m_autoWallPending = false;
+                    if (!devices.isEmpty()) {
+                        openGroupWall();
+                        enqueueDevices(devices);
+                    }
+                }
             } else if (args.contains("show") && args.contains("wlan0")) {
                 QString ip = m_adb.getDeviceIPFromStdOut();
                 if (ip.isEmpty()) {
@@ -1865,8 +1873,24 @@ void Dialog::initGroupControlUi()
     // 全自动模式：此面板仅作为扫描/连接的可视化反馈，不占用主界面布局
     group->hide();
 
-    // 启动后自动扫描局域网，扫描完成会自动连接全部设备并进入群控大屏
-    QTimer::singleShot(800, this, &Dialog::on_scanBtn_clicked);
+    // 启动后立即进入全自动群控：
+    // 1) 先无条件拉取 adb devices（最权威的设备来源：设备可能已被 adb 记住）
+    // 2) 同时扫描局域网发现尚未 adb connect 的设备
+    // 两条路径最终都会把所有设备自动启动服务并横排接入大屏，无需任何手动点击。
+    QTimer::singleShot(600, this, &Dialog::autoConnectExistingDevices);
+    QTimer::singleShot(1000, this, &Dialog::on_scanBtn_clicked);
+}
+
+void Dialog::autoConnectExistingDevices()
+{
+    if (m_adb.isRuning()) {
+        // adb 忙时稍后重试，避免命令冲突
+        QTimer::singleShot(500, this, &Dialog::autoConnectExistingDevices);
+        return;
+    }
+    outLog(tr("auto discovering devices via adb..."), false);
+    m_autoWallPending = true;
+    m_adb.execute("", QStringList() << "devices");
 }
 
 quint16 Dialog::groupPort() const
@@ -1989,31 +2013,52 @@ void Dialog::on_connectAllBtn_clicked()
 {
     openGroupWall();
 
-    m_pendingConnects.clear();
+    QStringList targets;
     for (QLineEdit *edit : m_groupIpEdits) {
         if (!edit) {
             continue;
         }
         QString ip = edit->text().trimmed();
         if (!ip.isEmpty()) {
-            m_pendingConnects.append(ip);
+            targets.append(ip);
         }
     }
-    if (m_pendingConnects.isEmpty()) {
+    if (targets.isEmpty()) {
         outLog(tr("no device found, please scan LAN first"));
         return;
     }
-    connectNextDevice();
+    enqueueDevices(targets);
+}
+
+void Dialog::enqueueDevices(const QStringList &devices)
+{
+    // 统一入口：扫描发现与 adb 发现都汇聚到这里，去重后启动单条连接链
+    for (const QString &d : devices) {
+        if (d.isEmpty()) {
+            continue;
+        }
+        // 用规范化的 serial 判重（纯 IP 补端口）
+        QString key = d.contains(':') ? d : (d + ":" + QString::number(groupPort()));
+        if (!m_enqueuedSerials.contains(key)) {
+            m_enqueuedSerials.append(key);
+            m_pendingConnects.append(d);
+        }
+    }
+    if (!m_connectChainRunning && !m_pendingConnects.isEmpty()) {
+        connectNextDevice();
+    }
 }
 
 void Dialog::connectNextDevice()
 {
     if (m_pendingConnects.isEmpty()) {
+        m_connectChainRunning = false;
         return;
     }
-    QString ip = m_pendingConnects.takeFirst();
-    const QString port = QString::number(groupPort());
-    const QString serial = ip + ":" + port;
+    m_connectChainRunning = true;
+    QString target = m_pendingConnects.takeFirst();
+    // 扫描得到的是纯 IP（补端口）；adb devices 得到的已是 ip:port（直接用）
+    const QString serial = target.contains(':') ? target : (target + ":" + QString::number(groupPort()));
 
     outLog(tr("connecting ") + serial, false);
     auto *adb = new qsc::AdbProcess(this);
@@ -2025,7 +2070,7 @@ void Dialog::connectNextDevice()
                     // adb connect 对已连接设备会返回错误文本，但设备实际可用，继续尝试启动服务
                     startServerForSerial(serial);
                 }
-                QTimer::singleShot(300, this, &Dialog::connectNextDevice);
+                QTimer::singleShot(200, this, &Dialog::connectNextDevice);
             });
     adb->execute("", QStringList() << "connect" << serial);
 }

@@ -164,18 +164,27 @@ private:
 
     void initGroupControlUi();
     void connectNextDevice();
+    void enqueueDevices(const QStringList &devices);
     void startServerForSerial(const QString &serial);
     void addDeviceRow(const QString &ip);
     void clearDeviceRows();
     quint16 groupPort() const;
+    // 启动时通过 adb devices 发现已连接设备并自动接入群控大屏
+    void autoConnectExistingDevices();
 
     // 群控大屏模式：新连接的设备嵌入到 GroupWindow 而不是各自弹窗
     bool m_groupWallMode = false;
+    // 等待 adb devices 结果，结果返回后自动把所有设备接入大屏
+    bool m_autoWallPending = false;
+    // 连接链是否正在运行（防止 adb 发现与扫描发现两条路径重复启动连接链）
+    bool m_connectChainRunning = false;
     LanScanner m_scanner;
     QVBoxLayout *m_deviceRowsLayout = nullptr;
     QList<QLineEdit *> m_groupIpEdits;
     QLineEdit *m_groupPortEdit = nullptr;
     QStringList m_pendingConnects;
+    // 已入队的 serial，用于跨"扫描发现"和"adb 发现"去重
+    QStringList m_enqueuedSerials;
 };
 
 #endif // DIALOG_H
