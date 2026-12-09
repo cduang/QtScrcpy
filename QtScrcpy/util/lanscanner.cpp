@@ -3,6 +3,8 @@
 #include <QtGlobal>
 #include <QHostAddress>
 #include <QNetworkInterface>
+#include <QProcess>
+#include <QRegExp>
 #include <QDebug>
 
 LanScanner::LanScanner(QObject *parent)
@@ -45,6 +47,68 @@ QStringList LanScanner::localNetworkPrefixes()
         }
     }
     return prefixes;
+}
+
+QStringList LanScanner::neighborHosts(const QStringList &prefixes)
+{
+    QStringList hosts;
+    QProcess proc;
+    proc.start("arp", QStringList() << "-a");
+    if (!proc.waitForStarted(1000)) {
+        return hosts;
+    }
+    proc.waitForFinished(3000);
+
+    const QString output = QString::fromLocal8Bit(proc.readAllStandardOutput());
+    const QStringList localIps = []() {
+        QStringList result;
+        for (const QHostAddress &addr : QNetworkInterface::allAddresses()) {
+            result.append(addr.toString());
+        }
+        return result;
+    }();
+
+    for (const QString &line : output.split('\n', QString::SkipEmptyParts)) {
+        const QStringList cols = line.trimmed().split(QRegExp("\\s+"), QString::SkipEmptyParts);
+        if (cols.size() < 2) {
+            continue;
+        }
+        const QString ip = cols.at(0);
+        const QString mac = cols.at(1);
+        // 合法 ARP 行第二列是 MAC 地址
+        if (!mac.contains('-') && !mac.contains(':')) {
+            continue;
+        }
+        const QStringList parts = ip.split('.');
+        if (parts.size() != 4) {
+            continue;
+        }
+        bool ok = true;
+        for (const QString &part : parts) {
+            const int value = part.toInt(&ok);
+            if (!ok || value < 0 || value > 255) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok || ip.endsWith(".255") || parts.at(0).toInt() >= 224) {
+            continue;
+        }
+        if (localIps.contains(ip)) {
+            continue;
+        }
+        bool inSubnet = prefixes.isEmpty();
+        for (const QString &prefix : prefixes) {
+            if (ip.startsWith(prefix)) {
+                inSubnet = true;
+                break;
+            }
+        }
+        if (inSubnet && !hosts.contains(ip)) {
+            hosts.append(ip);
+        }
+    }
+    return hosts;
 }
 
 void LanScanner::startAuto(quint16 port, int timeoutMs)

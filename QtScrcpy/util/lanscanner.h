@@ -19,6 +19,8 @@ public:
     void startAuto(quint16 port = 5555, int timeoutMs = 1200);
     // 返回本机所有活跃网卡的网段前缀，形如 "192.168.10."
     static QStringList localNetworkPrefixes();
+    // 从系统 ARP/邻居表读取同网段在线主机，作为 TCP 扫描被防火墙拦截时的兜底候选
+    static QStringList neighborHosts(const QStringList &prefixes = QStringList());
 
     // baseIp 形如 "192.168.10.100"，取其前三个字节作为网段
     void start(const QString &baseIp, quint16 port = 5555, int timeoutMs = 500);
