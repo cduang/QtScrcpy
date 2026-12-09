@@ -15,6 +15,11 @@ class LanScanner : public QObject
 public:
     explicit LanScanner(QObject *parent = nullptr);
 
+    // 自动检测本机所有活跃网卡的 IPv4 网段并扫描（推荐）
+    void startAuto(quint16 port = 5555, int timeoutMs = 1200);
+    // 返回本机所有活跃网卡的网段前缀，形如 "192.168.10."
+    static QStringList localNetworkPrefixes();
+
     // baseIp 形如 "192.168.10.100"，取其前三个字节作为网段
     void start(const QString &baseIp, quint16 port = 5555, int timeoutMs = 500);
     bool isRunning() const { return m_running; }
@@ -31,6 +36,7 @@ private slots:
 
 private:
     void cleanupSockets();
+    void scanTargets(const QStringList &prefixes, quint16 port, int timeoutMs);
 
 private:
     QList<QTcpSocket *> m_sockets;

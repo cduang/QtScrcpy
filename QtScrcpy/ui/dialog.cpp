@@ -13,6 +13,8 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QComboBox>
+#include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
@@ -1819,29 +1821,28 @@ void Dialog::initGroupControlUi()
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(4);
 
-    const QString defaults[3] = {"192.168.10.100", "192.168.10.101", "192.168.10.102"};
-    for (int i = 0; i < 3; ++i) {
-        auto *row = new QHBoxLayout();
-        auto *label = new QLabel(tr("Device %1").arg(i + 1), group);
-        label->setMinimumWidth(56);
-        m_groupIpEdits[i] = new QLineEdit(defaults[i], group);
-        m_groupIpEdits[i]->setPlaceholderText(tr("Device IP"));
-        row->addWidget(label);
-        row->addWidget(m_groupIpEdits[i]);
-        if (i == 0) {
-            m_groupPortEdit = new QLineEdit("5555", group);
-            m_groupPortEdit->setMaximumWidth(70);
-            m_groupPortEdit->setToolTip(tr("ADB port"));
-            row->addWidget(m_groupPortEdit);
-        } else {
-            row->addSpacing(74);
-        }
-        layout->addLayout(row);
-    }
+    // ADB 端口：局域网设备统一端口，默认 5555，可修改
+    auto *portRow = new QHBoxLayout();
+    auto *portLabel = new QLabel(tr("ADB Port"), group);
+    portLabel->setMinimumWidth(56);
+    m_groupPortEdit = new QLineEdit("5555", group);
+    m_groupPortEdit->setMaximumWidth(90);
+    m_groupPortEdit->setToolTip(tr("ADB port used by LAN devices"));
+    portRow->addWidget(portLabel);
+    portRow->addWidget(m_groupPortEdit);
+    portRow->addStretch(1);
+    layout->addLayout(portRow);
+
+    // 设备列表：由局域网扫描结果动态生成，不预置任何 IP
+    m_deviceRowsLayout = new QVBoxLayout();
+    m_deviceRowsLayout->setContentsMargins(0, 0, 0, 0);
+    m_deviceRowsLayout->setSpacing(3);
+    layout->addLayout(m_deviceRowsLayout);
 
     auto *buttons = new QHBoxLayout();
     auto *scanBtn = new QPushButton(tr("Scan LAN"), group);
     scanBtn->setObjectName("scanBtn");
+    scanBtn->setToolTip(tr("Auto detect local network and find devices on the ADB port"));
     connect(scanBtn, &QPushButton::clicked, this, &Dialog::on_scanBtn_clicked);
 
     auto *connectAllBtn = new QPushButton(tr("Connect All"), group);
@@ -1861,6 +1862,69 @@ void Dialog::initGroupControlUi()
     connect(&m_scanner, &LanScanner::scanFinished, this, &Dialog::onScanFinished);
 
     ui->verticalLayout_5->insertWidget(1, group);
+
+    // 启动后自动扫描一次局域网，无需手动预置/输入 IP
+    QTimer::singleShot(800, this, &Dialog::on_scanBtn_clicked);
+}
+
+quint16 Dialog::groupPort() const
+{
+    quint16 port = 5555;
+    if (m_groupPortEdit) {
+        bool ok = false;
+        quint16 p = m_groupPortEdit->text().trimmed().toUShort(&ok);
+        if (ok && p > 0) {
+            port = p;
+        }
+    }
+    return port;
+}
+
+void Dialog::clearDeviceRows()
+{
+    m_groupIpEdits.clear();
+    if (!m_deviceRowsLayout) {
+        return;
+    }
+    while (QLayoutItem *item = m_deviceRowsLayout->takeAt(0)) {
+        if (QWidget *w = item->widget()) {
+            w->deleteLater();
+        } else if (QLayout *sub = item->layout()) {
+            while (QLayoutItem *subItem = sub->takeAt(0)) {
+                if (QWidget *w = subItem->widget()) {
+                    w->deleteLater();
+                }
+                delete subItem;
+            }
+            delete sub;
+        }
+        delete item;
+    }
+}
+
+void Dialog::addDeviceRow(const QString &address)
+{
+    if (!m_deviceRowsLayout) {
+        return;
+    }
+    const QString ip = address.section(':', 0, 0);
+    if (ip.isEmpty()) {
+        return;
+    }
+    for (QLineEdit *existing : m_groupIpEdits) {
+        if (existing && existing->text().trimmed() == ip) {
+            return;
+        }
+    }
+    auto *row = new QHBoxLayout();
+    auto *label = new QLabel(tr("Device %1").arg(m_groupIpEdits.size() + 1));
+    label->setMinimumWidth(56);
+    auto *edit = new QLineEdit(ip);
+    edit->setPlaceholderText(tr("Device IP"));
+    row->addWidget(label);
+    row->addWidget(edit);
+    m_deviceRowsLayout->addLayout(row);
+    m_groupIpEdits.append(edit);
 }
 
 void Dialog::openGroupWall()
@@ -1888,30 +1952,30 @@ void Dialog::on_scanBtn_clicked()
         outLog(tr("scan already running"));
         return;
     }
-    QString base = m_groupIpEdits[0] ? m_groupIpEdits[0]->text().trimmed() : QString();
-    if (base.isEmpty()) {
-        base = "192.168.10.100";
+    clearDeviceRows();
+    const quint16 port = groupPort();
+    const QStringList prefixes = LanScanner::localNetworkPrefixes();
+    if (prefixes.isEmpty()) {
+        outLog(tr("no active IPv4 network interface found"));
+        return;
     }
-    quint16 port = 5555;
-    if (m_groupPortEdit && !m_groupPortEdit->text().trimmed().isEmpty()) {
-        port = static_cast<quint16>(m_groupPortEdit->text().trimmed().toUShort());
-    }
-    outLog(tr("scanning %1.x for port %2 ...").arg(base.section('.', 0, 2)).arg(port));
-    m_scanner.start(base, port, 1200);
+    outLog(tr("scanning local network %1 on port %2 ...").arg(prefixes.join(", ")).arg(port));
+    m_scanner.startAuto(port, 1500);
 }
 
 void Dialog::onFoundDevice(const QString &address)
 {
     outLog("found: " + address, false);
+    addDeviceRow(address);
 }
 
 void Dialog::onScanFinished(const QStringList &addresses)
 {
     outLog(tr("scan finished, %1 found").arg(addresses.size()));
-    for (int i = 0; i < 3 && i < addresses.size(); ++i) {
-        if (m_groupIpEdits[i]) {
-            m_groupIpEdits[i]->setText(addresses.at(i).section(':', 0, 0));
-        }
+    if (addresses.isEmpty()) {
+        auto *hint = new QLabel(tr("No device found. Check the port and that devices are on the same LAN."));
+        hint->setWordWrap(true);
+        m_deviceRowsLayout->addWidget(hint);
     }
 }
 
@@ -1920,14 +1984,17 @@ void Dialog::on_connectAllBtn_clicked()
     openGroupWall();
 
     m_pendingConnects.clear();
-    for (int i = 0; i < 3; ++i) {
-        QString ip = m_groupIpEdits[i] ? m_groupIpEdits[i]->text().trimmed() : QString();
+    for (QLineEdit *edit : m_groupIpEdits) {
+        if (!edit) {
+            continue;
+        }
+        QString ip = edit->text().trimmed();
         if (!ip.isEmpty()) {
             m_pendingConnects.append(ip);
         }
     }
     if (m_pendingConnects.isEmpty()) {
-        outLog(tr("no device configured"));
+        outLog(tr("no device found, please scan LAN first"));
         return;
     }
     connectNextDevice();
@@ -1939,10 +2006,7 @@ void Dialog::connectNextDevice()
         return;
     }
     QString ip = m_pendingConnects.takeFirst();
-    QString port = m_groupPortEdit ? m_groupPortEdit->text().trimmed() : QString("5555");
-    if (port.isEmpty()) {
-        port = "5555";
-    }
+    const QString port = QString::number(groupPort());
     const QString serial = ip + ":" + port;
 
     outLog(tr("connecting ") + serial, false);

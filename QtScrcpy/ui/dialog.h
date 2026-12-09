@@ -7,6 +7,7 @@
 #include <QMenu>
 #include <QSystemTrayIcon>
 #include <QListWidget>
+#include <QList>
 #include <QTimer>
 
 
@@ -28,6 +29,7 @@ class QCheckBox;
 class QGroupBox;
 class QPushButton;
 class QSpinBox;
+class QVBoxLayout;
 class Dialog : public QWidget
 {
     Q_OBJECT
@@ -163,11 +165,15 @@ private:
     void initGroupControlUi();
     void connectNextDevice();
     void startServerForSerial(const QString &serial);
+    void addDeviceRow(const QString &ip);
+    void clearDeviceRows();
+    quint16 groupPort() const;
 
     // 群控大屏模式：新连接的设备嵌入到 GroupWindow 而不是各自弹窗
     bool m_groupWallMode = false;
     LanScanner m_scanner;
-    QLineEdit *m_groupIpEdits[3] = {nullptr, nullptr, nullptr};
+    QVBoxLayout *m_deviceRowsLayout = nullptr;
+    QList<QLineEdit *> m_groupIpEdits;
     QLineEdit *m_groupPortEdit = nullptr;
     QStringList m_pendingConnects;
 };

@@ -2,6 +2,7 @@
 
 #include <QtGlobal>
 #include <QHostAddress>
+#include <QNetworkInterface>
 #include <QDebug>
 
 LanScanner::LanScanner(QObject *parent)
@@ -11,21 +12,77 @@ LanScanner::LanScanner(QObject *parent)
     connect(&m_watchdog, &QTimer::timeout, this, &LanScanner::onTimeout);
 }
 
+QStringList LanScanner::localNetworkPrefixes()
+{
+    QStringList prefixes;
+    const QList<QNetworkInterface> ifaces = QNetworkInterface::allInterfaces();
+    for (const QNetworkInterface &iface : ifaces) {
+        if (!(iface.flags() & QNetworkInterface::IsUp)) {
+            continue;
+        }
+        if (iface.flags() & QNetworkInterface::IsLoopBack) {
+            continue;
+        }
+        const QList<QNetworkAddressEntry> entries = iface.addressEntries();
+        for (const QNetworkAddressEntry &entry : entries) {
+            const QHostAddress addr = entry.ip();
+            if (addr.protocol() != QAbstractSocket::IPv4Protocol || addr.isLoopback()) {
+                continue;
+            }
+            const QString ip = addr.toString();
+            // 跳过链路本地地址(APIPA)和明显无效的网段
+            if (ip.startsWith("169.254.") || ip == "0.0.0.0") {
+                continue;
+            }
+            const QStringList parts = ip.split('.');
+            if (parts.size() != 4) {
+                continue;
+            }
+            const QString prefix = parts.at(0) + "." + parts.at(1) + "." + parts.at(2) + ".";
+            if (!prefixes.contains(prefix)) {
+                prefixes.append(prefix);
+            }
+        }
+    }
+    return prefixes;
+}
+
+void LanScanner::startAuto(quint16 port, int timeoutMs)
+{
+    scanTargets(localNetworkPrefixes(), port, timeoutMs);
+}
+
 void LanScanner::start(const QString &baseIp, quint16 port, int timeoutMs)
 {
-    stop();
-
-    QStringList parts = baseIp.split('.');
+    const QStringList parts = baseIp.split('.');
     if (parts.size() != 4) {
+        stop();
         emit scanFinished(QStringList());
         return;
     }
-    const QString prefix = parts.at(0) + "." + parts.at(1) + "." + parts.at(2) + ".";
+    scanTargets(QStringList() << (parts.at(0) + "." + parts.at(1) + "." + parts.at(2) + "."),
+                port, timeoutMs);
+}
+
+void LanScanner::scanTargets(const QStringList &prefixes, quint16 port, int timeoutMs)
+{
+    stop();
+
     m_port = port;
     m_found.clear();
     m_targets.clear();
-    for (int i = 1; i <= 254; ++i) {
-        m_targets.append(prefix + QString::number(i));
+    for (const QString &prefix : prefixes) {
+        for (int i = 1; i <= 254; ++i) {
+            const QString ip = prefix + QString::number(i);
+            if (!m_targets.contains(ip)) {
+                m_targets.append(ip);
+            }
+        }
+    }
+
+    if (m_targets.isEmpty()) {
+        emit scanFinished(QStringList());
+        return;
     }
 
     m_running = true;
