@@ -23,14 +23,22 @@ public:
 
     void setSerial(const QString& serial);
     bool isHost();
+    // 群控大屏嵌入模式：作为普通子控件放在设备单元侧边，禁用浮动/吸附/拖动
+    void setEmbedded(bool embedded);
+    bool isEmbedded() const { return m_embedded; }
+    // 由外部同步群控主控状态（保持原生按钮显示与实际一致）
+    void setHost(bool host) { m_isHost = host; }
+    void updateGroupControlState() { updateGroupControl(); }
 
 protected:
-    void mousePressEvent(QMouseEvent *event);
-    void mouseReleaseEvent(QMouseEvent *event);
-    void mouseMoveEvent(QMouseEvent *event);
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void moveEvent(QMoveEvent *event) override;
 
-    void showEvent(QShowEvent *event);
-    void hideEvent(QHideEvent *event);
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private slots:
     void on_fullScreenBtn_clicked();
@@ -66,6 +74,7 @@ private:
     bool m_showTouch = false;
     bool m_cameraTorch = false;
     bool m_isHost = false;
+    bool m_embedded = false;
 };
 
 #endif // TOOLFORM_H

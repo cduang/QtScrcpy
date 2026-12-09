@@ -41,6 +41,8 @@ public:
     bool isEmbedded() const { return m_embedded; }
     // 群控同步：当前设备是否为主控端（主控端的操作会广播给其它设备）
     void setHost(bool host);
+    // 群控大屏：创建/获取内嵌的原生侧边工具栏，由 DeviceCell 放进布局
+    ToolForm *embeddedToolForm();
 
 private:
     void onFrame(int width, int height, uint8_t* dataY, uint8_t* dataU, uint8_t* dataV,

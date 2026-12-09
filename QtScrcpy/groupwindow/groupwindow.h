@@ -8,15 +8,12 @@
 #include "QtScrcpyCore.h"
 
 class VideoForm;
-class QStackedWidget;
-class QGridLayout;
-class QVBoxLayout;
 class QHBoxLayout;
-class QPushButton;
-class QCheckBox;
+class QVBoxLayout;
 class QLabel;
 
-// 单台设备的显示单元：内嵌投屏画面 + 独立的底部导航栏
+// 单台设备的显示单元：左侧投屏画面 + 右侧原生侧边工具栏（带 tooltip）。
+// 主控状态由原生工具栏的 group control 按钮切换，边框高亮仅作提示。
 class DeviceCell : public QWidget
 {
     Q_OBJECT
@@ -24,23 +21,11 @@ public:
     explicit DeviceCell(const QString &serial, const QString &label, QWidget *parent = nullptr);
     void setVideoForm(VideoForm *form);
     VideoForm *videoForm() const { return m_videoForm; }
-    void setActive(bool active);
     QString label() const { return m_label; }
-
-private slots:
-    void onBack();
-    void onHome();
-    void onMenu();
-    void onAppSwitch();
-    void onPower();
-    void onVolumeUp();
-    void onVolumeDown();
-    void onScreenshot();
-    void onFullScreen();
+    void setActive(bool active);
 
 private:
     void updateStyle();
-    qsc::IDevice *device();
 
 private:
     QString m_serial;
@@ -48,12 +33,12 @@ private:
     VideoForm *m_videoForm = nullptr;
     QLabel *m_titleLabel = nullptr;
     QVBoxLayout *m_root = nullptr;
-    QVBoxLayout *m_videoContainer = nullptr;
+    QHBoxLayout *m_videoRow = nullptr;
     bool m_active = false;
 };
 
-// 群控大屏：一个主窗口内同时显示多台设备，底部导航栏可切换主控设备，
-// 支持“宫格同屏”与“单机大屏”两种视图，并可开启群控同步（操作广播到所有设备）。
+// 群控大屏：一个主窗口内横向排开多台设备，共用原生侧边工具栏操作设备。
+// 群控同步（操作广播）由每台设备工具栏上的 group control 按钮决定主控。
 class GroupWindow : public QWidget
 {
     Q_OBJECT
@@ -64,44 +49,22 @@ public:
     void addDevice(const QString &serial, const QString &label, VideoForm *form);
     void removeDevice(const QString &serial);
     bool contains(const QString &serial) const;
-    QString activeSerial() const;
-
-public slots:
-    void showGrid();
-    void showSingle(const QString &serial);
-    void setGroupControl(bool enabled);
-
-private slots:
-    void onNavButtonClicked();
-    void onModeGrid();
-    void onModeSingle();
-    void onSyncToggled(bool checked);
-    void onBroadcastBack();
-    void onBroadcastHome();
-    void onBroadcastMenu();
-    void onBroadcastPower();
 
 private:
     explicit GroupWindow(QWidget *parent = nullptr);
-    void rebuildGrid();
-    void refreshNavButtons();
+    void rebuildLayout();
     void applyHostState();
     qsc::IDevice *device(const QString &serial);
 
+private slots:
+    void onDeviceHostChanged();
+
 private:
-    QStackedWidget *m_stack = nullptr;
-    QWidget *m_gridPage = nullptr;
-    QGridLayout *m_gridLayout = nullptr;
-    QHBoxLayout *m_navLayout = nullptr;
-    QCheckBox *m_syncCheck = nullptr;
-    QPushButton *m_gridBtn = nullptr;
-    QPushButton *m_singleBtn = nullptr;
+    QWidget *m_page = nullptr;
+    QHBoxLayout *m_rowLayout = nullptr;
 
     QHash<QString, DeviceCell *> m_cells;
     QVector<QString> m_order;
-    QString m_activeSerial;
-    bool m_groupMode = false;
-    bool m_singleView = false;
 };
 
 #endif // GROUPWINDOW_H

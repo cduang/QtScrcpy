@@ -25,6 +25,7 @@
 #include "mousetap/mousetap.h"
 #include "ui_videoform.h"
 #include "videoform.h"
+#include "toolform.h"
 #include "../groupcontroller/groupcontroller.h"
 
 #ifdef Q_OS_MACOS
@@ -698,13 +699,14 @@ void VideoForm::switchFullScreen()
 
 bool VideoForm::isHost()
 {
+    // 群控主控由原生侧边工具栏的 group control 按钮决定，独立窗口与嵌入模式一致
+    if (m_toolForm) {
+        return m_toolForm->isHost();
+    }
     if (m_embedded) {
         return m_embeddedHost;
     }
-    if (!m_toolForm) {
-        return false;
-    }
-    return m_toolForm->isHost();
+    return false;
 }
 
 void VideoForm::setEmbedded(bool embedded)
@@ -718,7 +720,24 @@ void VideoForm::setHost(bool host)
         return;
     }
     m_embeddedHost = host;
+    if (m_toolForm) {
+        // 让原生工具栏的群控按钮显示与实际主控状态一致
+        if (m_toolForm->isHost() != host) {
+            m_toolForm->setHost(host);
+        }
+        m_toolForm->updateGroupControlState();
+    }
     GroupController::instance().updateDeviceState(m_serial);
+}
+
+ToolForm *VideoForm::embeddedToolForm()
+{
+    if (!m_toolForm) {
+        m_toolForm = new ToolForm(this, ToolForm::AP_OUTSIDE_RIGHT);
+        m_toolForm->setSerial(m_serial);
+        m_toolForm->setEmbedded(true);
+    }
+    return m_toolForm.data();
 }
 
 void VideoForm::updateFPS(quint32 fps)

@@ -1862,8 +1862,10 @@ void Dialog::initGroupControlUi()
     connect(&m_scanner, &LanScanner::scanFinished, this, &Dialog::onScanFinished);
 
     ui->verticalLayout_5->insertWidget(1, group);
+    // 全自动模式：此面板仅作为扫描/连接的可视化反馈，不占用主界面布局
+    group->hide();
 
-    // 启动后自动扫描一次局域网，无需手动预置/输入 IP
+    // 启动后自动扫描局域网，扫描完成会自动连接全部设备并进入群控大屏
     QTimer::singleShot(800, this, &Dialog::on_scanBtn_clicked);
 }
 
@@ -1976,7 +1978,11 @@ void Dialog::onScanFinished(const QStringList &addresses)
         auto *hint = new QLabel(tr("No device found. Check the port and that devices are on the same LAN."));
         hint->setWordWrap(true);
         m_deviceRowsLayout->addWidget(hint);
+        return;
     }
+    // 全自动：扫描到设备后自动连接全部并进入群控大屏，无需手动点按钮
+    outLog(tr("auto connecting all discovered devices..."));
+    on_connectAllBtn_clicked();
 }
 
 void Dialog::on_connectAllBtn_clicked()

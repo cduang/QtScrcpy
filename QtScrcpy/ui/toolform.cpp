@@ -1,6 +1,7 @@
 #include <QDebug>
 #include <QHideEvent>
 #include <QMouseEvent>
+#include <QMoveEvent>
 #include <QShowEvent>
 
 #include "iconhelper.h"
@@ -34,6 +35,19 @@ void ToolForm::setSerial(const QString &serial)
 bool ToolForm::isHost()
 {
     return m_isHost;
+}
+
+void ToolForm::setEmbedded(bool embedded)
+{
+    if (m_embedded == embedded) {
+        return;
+    }
+    m_embedded = embedded;
+    if (embedded) {
+        // 作为设备单元侧边的普通子控件，不再是悬浮吸附工具窗
+        setWindowFlags(Qt::Widget);
+        setAttribute(Qt::WA_DontShowOnScreen, false);
+    }
 }
 
 void ToolForm::updateCameraMode()
@@ -99,6 +113,9 @@ void ToolForm::updateGroupControl()
 
 void ToolForm::mousePressEvent(QMouseEvent *event)
 {
+    if (m_embedded) {
+        return;
+    }
     if (event->button() == Qt::LeftButton) {
 #if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
         m_dragPosition = event->globalPos() - frameGeometry().topLeft();
@@ -116,6 +133,9 @@ void ToolForm::mouseReleaseEvent(QMouseEvent *event)
 
 void ToolForm::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_embedded) {
+        return;
+    }
     if (event->buttons() & Qt::LeftButton) {
 #if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
         move(event->globalPos() - m_dragPosition);
@@ -124,6 +144,24 @@ void ToolForm::mouseMoveEvent(QMouseEvent *event)
 #endif
         event->accept();
     }
+}
+
+bool ToolForm::eventFilter(QObject *watched, QEvent *event)
+{
+    // 嵌入模式由布局管理位置，不做吸附跟随
+    if (m_embedded) {
+        return QWidget::eventFilter(watched, event);
+    }
+    return MagneticWidget::eventFilter(watched, event);
+}
+
+void ToolForm::moveEvent(QMoveEvent *event)
+{
+    if (m_embedded) {
+        QWidget::moveEvent(event);
+        return;
+    }
+    MagneticWidget::moveEvent(event);
 }
 
 void ToolForm::showEvent(QShowEvent *event)

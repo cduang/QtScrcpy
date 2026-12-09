@@ -1,20 +1,19 @@
 #include "groupwindow.h"
 
 #include <QPushButton>
-#include <QCheckBox>
 #include <QLabel>
-#include <QStackedWidget>
-#include <QGridLayout>
-#include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QFrame>
 #include <QSizePolicy>
 #include <QLayoutItem>
+#include <QTimer>
 
 #include "../ui/videoform.h"
+#include "../ui/toolform.h"
 
 // ---------------------------------------------------------------------------
-// DeviceCell
+// DeviceCell：左侧投屏 + 右侧原生工具栏
 // ---------------------------------------------------------------------------
 DeviceCell::DeviceCell(const QString &serial, const QString &label, QWidget *parent)
     : QWidget(parent), m_serial(serial), m_label(label)
@@ -27,45 +26,30 @@ DeviceCell::DeviceCell(const QString &serial, const QString &label, QWidget *par
     m_titleLabel->setAlignment(Qt::AlignCenter);
     m_root->addWidget(m_titleLabel);
 
-    m_videoContainer = new QVBoxLayout();
-    m_videoContainer->setContentsMargins(0, 0, 0, 0);
-    m_root->addLayout(m_videoContainer, 1);
-
-    // 每台设备各自的底部导航栏
-    QHBoxLayout *nav = new QHBoxLayout();
-    nav->setContentsMargins(0, 0, 0, 0);
-    nav->setSpacing(2);
-    auto addBtn = [this, nav](const QString &text, void (DeviceCell::*slot)()) {
-        QPushButton *btn = new QPushButton(text, this);
-        btn->setObjectName(text);
-        btn->setMinimumHeight(28);
-        connect(btn, &QPushButton::clicked, this, slot);
-        nav->addWidget(btn);
-    };
-    addBtn(tr("Back"), &DeviceCell::onBack);
-    addBtn(tr("Home"), &DeviceCell::onHome);
-    addBtn(tr("Menu"), &DeviceCell::onMenu);
-    addBtn(tr("Recent"), &DeviceCell::onAppSwitch);
-    addBtn(tr("Power"), &DeviceCell::onPower);
-    addBtn(tr("Vol+"), &DeviceCell::onVolumeUp);
-    addBtn(tr("Vol-"), &DeviceCell::onVolumeDown);
-    addBtn(tr("Snap"), &DeviceCell::onScreenshot);
-    m_root->addLayout(nav);
+    // 横向排布：投屏画面在左，原生侧边工具栏在右
+    m_videoRow = new QHBoxLayout();
+    m_videoRow->setContentsMargins(0, 0, 0, 0);
+    m_videoRow->setSpacing(2);
+    m_root->addLayout(m_videoRow, 1);
 
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     updateStyle();
 }
 
-qsc::IDevice *DeviceCell::device()
-{
-    return qsc::IDeviceManage::getInstance().getDevice(m_serial);
-}
-
 void DeviceCell::setVideoForm(VideoForm *form)
 {
     m_videoForm = form;
-    if (m_videoForm) {
-        m_videoContainer->addWidget(m_videoForm, 1);
+    if (!form) {
+        return;
+    }
+    // 投屏画面占满剩余宽度
+    m_videoRow->addWidget(form, 1);
+
+    // 原生的侧边工具栏（返回/主页/菜单/电源/音量等，均带 tooltip）
+    ToolForm *tool = form->embeddedToolForm();
+    if (tool) {
+        tool->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        m_videoRow->addWidget(tool, 0, Qt::AlignTop);
     }
 }
 
@@ -90,19 +74,6 @@ void DeviceCell::updateStyle()
     }
 }
 
-void DeviceCell::onBack()      { if (auto d = device()) d->postGoBack(); }
-void DeviceCell::onHome()      { if (auto d = device()) d->postGoHome(); }
-void DeviceCell::onMenu()      { if (auto d = device()) d->postGoMenu(); }
-void DeviceCell::onAppSwitch() { if (auto d = device()) d->postAppSwitch(); }
-void DeviceCell::onPower()     { if (auto d = device()) d->postPower(); }
-void DeviceCell::onVolumeUp()  { if (auto d = device()) d->postVolumeUp(); }
-void DeviceCell::onVolumeDown(){ if (auto d = device()) d->postVolumeDown(); }
-void DeviceCell::onScreenshot(){ if (auto d = device()) d->screenshot(); }
-void DeviceCell::onFullScreen()
-{
-    GroupWindow::instance().showSingle(m_serial);
-}
-
 // ---------------------------------------------------------------------------
 // GroupWindow
 // ---------------------------------------------------------------------------
@@ -116,62 +87,23 @@ GroupWindow::GroupWindow(QWidget *parent)
     : QWidget(parent)
 {
     setWindowTitle(tr("Group Control Wall"));
-    resize(1280, 760);
+    resize(1360, 720);
 
     QVBoxLayout *root = new QVBoxLayout(this);
     root->setContentsMargins(6, 6, 6, 6);
-    root->setSpacing(6);
+    root->setSpacing(0);
 
-    m_stack = new QStackedWidget(this);
+    // 所有设备横向排在一行，均匀占满窗口宽度
+    m_page = new QWidget(this);
+    m_rowLayout = new QHBoxLayout(m_page);
+    m_rowLayout->setContentsMargins(0, 0, 0, 0);
+    m_rowLayout->setSpacing(6);
+    root->addWidget(m_page, 1);
 
-    // 唯一的多屏页面：所有设备单元都放在同一个宫格布局中。
-    // “单机大屏”通过隐藏其它单元实现，避免跨容器 reparent 带来的风险。
-    m_gridPage = new QWidget(m_stack);
-    m_gridLayout = new QGridLayout(m_gridPage);
-    m_gridLayout->setContentsMargins(0, 0, 0, 0);
-    m_gridLayout->setSpacing(6);
-    m_stack->addWidget(m_gridPage);
-    m_stack->setCurrentWidget(m_gridPage);
-
-    root->addWidget(m_stack, 1);
-
-    // 底部全局导航栏
-    QHBoxLayout *bottom = new QHBoxLayout();
-    bottom->setContentsMargins(0, 0, 0, 0);
-    bottom->setSpacing(6);
-
-    m_gridBtn = new QPushButton(tr("Grid"), this);
-    m_gridBtn->setCheckable(true);
-    m_gridBtn->setChecked(true);
-    m_singleBtn = new QPushButton(tr("Single"), this);
-    m_singleBtn->setCheckable(true);
-    connect(m_gridBtn, &QPushButton::clicked, this, &GroupWindow::onModeGrid);
-    connect(m_singleBtn, &QPushButton::clicked, this, &GroupWindow::onModeSingle);
-    bottom->addWidget(m_gridBtn);
-    bottom->addWidget(m_singleBtn);
-
-    m_navLayout = new QHBoxLayout();
-    m_navLayout->setSpacing(4);
-    bottom->addLayout(m_navLayout, 1);
-
-    m_syncCheck = new QCheckBox(tr("Group Sync"), this);
-    connect(m_syncCheck, &QCheckBox::toggled, this, &GroupWindow::onSyncToggled);
-    bottom->addWidget(m_syncCheck);
-
-    QPushButton *backAll = new QPushButton(tr("All Back"), this);
-    QPushButton *homeAll = new QPushButton(tr("All Home"), this);
-    QPushButton *menuAll = new QPushButton(tr("All Menu"), this);
-    QPushButton *powerAll = new QPushButton(tr("All Power"), this);
-    connect(backAll, &QPushButton::clicked, this, &GroupWindow::onBroadcastBack);
-    connect(homeAll, &QPushButton::clicked, this, &GroupWindow::onBroadcastHome);
-    connect(menuAll, &QPushButton::clicked, this, &GroupWindow::onBroadcastMenu);
-    connect(powerAll, &QPushButton::clicked, this, &GroupWindow::onBroadcastPower);
-    bottom->addWidget(backAll);
-    bottom->addWidget(homeAll);
-    bottom->addWidget(menuAll);
-    bottom->addWidget(powerAll);
-
-    root->addLayout(bottom);
+    // 原生工具栏的 group control 按钮切换主控后，边框高亮自动跟随
+    auto *refreshTimer = new QTimer(this);
+    connect(refreshTimer, &QTimer::timeout, this, &GroupWindow::onDeviceHostChanged);
+    refreshTimer->start(400);
 }
 
 qsc::IDevice *GroupWindow::device(const QString &serial)
@@ -184,29 +116,19 @@ bool GroupWindow::contains(const QString &serial) const
     return m_cells.contains(serial);
 }
 
-QString GroupWindow::activeSerial() const
-{
-    return m_activeSerial;
-}
-
 void GroupWindow::addDevice(const QString &serial, const QString &label, VideoForm *form)
 {
     if (!form || m_cells.contains(serial)) {
         return;
     }
 
-    DeviceCell *cell = new DeviceCell(serial, label, m_gridPage);
+    DeviceCell *cell = new DeviceCell(serial, label, m_page);
     cell->setVideoForm(form);
     m_cells.insert(serial, cell);
     if (!m_order.contains(serial)) {
         m_order.append(serial);
     }
-    if (m_activeSerial.isEmpty()) {
-        m_activeSerial = serial;
-    }
-
-    rebuildGrid();
-    refreshNavButtons();
+    rebuildLayout();
     applyHostState();
 }
 
@@ -216,57 +138,26 @@ void GroupWindow::removeDevice(const QString &serial)
     if (!cell) {
         return;
     }
-    m_gridLayout->removeWidget(cell);
+    m_rowLayout->removeWidget(cell);
     m_cells.remove(serial);
     m_order.removeAll(serial);
     cell->deleteLater();
-
-    if (m_activeSerial == serial) {
-        m_activeSerial = m_order.isEmpty() ? QString() : m_order.first();
-    }
-    rebuildGrid();
-    refreshNavButtons();
+    rebuildLayout();
 }
 
-void GroupWindow::rebuildGrid()
+void GroupWindow::rebuildLayout()
 {
-    // 先移除所有 cell（不销毁），再按 2 列重新排布
+    // 先移除所有 cell（不销毁），再按一行横向重新排布，均分宽度
     for (DeviceCell *cell : m_cells) {
-        m_gridLayout->removeWidget(cell);
+        m_rowLayout->removeWidget(cell);
     }
-    int columns = m_order.size() <= 1 ? 1 : 2;
     for (int i = 0; i < m_order.size(); ++i) {
         const QString serial = m_order.at(i);
         DeviceCell *cell = m_cells.value(serial, nullptr);
         if (!cell) {
             continue;
         }
-        m_gridLayout->addWidget(cell, i / columns, i % columns);
-        bool visible = !m_singleView || serial == m_activeSerial;
-        cell->setVisible(visible);
-    }
-}
-
-void GroupWindow::refreshNavButtons()
-{
-    while (m_navLayout->count() > 0) {
-        QLayoutItem *item = m_navLayout->takeAt(0);
-        if (item->widget()) {
-            item->widget()->deleteLater();
-        }
-        delete item;
-    }
-
-    for (int i = 0; i < m_order.size(); ++i) {
-        const QString serial = m_order.at(i);
-        DeviceCell *cell = m_cells.value(serial, nullptr);
-        QPushButton *btn = new QPushButton(cell ? cell->label() : serial, this);
-        btn->setObjectName(serial);
-        btn->setProperty("serial", serial);
-        btn->setCheckable(true);
-        btn->setChecked(serial == m_activeSerial);
-        connect(btn, &QPushButton::clicked, this, &GroupWindow::onNavButtonClicked);
-        m_navLayout->addWidget(btn);
+        m_rowLayout->addWidget(cell, 1);
     }
 }
 
@@ -275,98 +166,11 @@ void GroupWindow::applyHostState()
     for (auto it = m_cells.constBegin(); it != m_cells.constEnd(); ++it) {
         DeviceCell *cell = it.value();
         VideoForm *form = cell ? cell->videoForm() : nullptr;
-        if (!form) {
-            continue;
-        }
-        bool isHost = m_groupMode && (it.key() == m_activeSerial);
-        form->setHost(isHost);
-        cell->setActive(isHost);
+        cell->setActive(form && form->isHost());
     }
 }
 
-void GroupWindow::showGrid()
+void GroupWindow::onDeviceHostChanged()
 {
-    m_singleView = false;
-    m_gridBtn->setChecked(true);
-    m_singleBtn->setChecked(false);
-    rebuildGrid();
-}
-
-void GroupWindow::showSingle(const QString &serial)
-{
-    if (!m_cells.contains(serial)) {
-        return;
-    }
-    m_activeSerial = serial;
-    m_singleView = true;
-    m_gridBtn->setChecked(false);
-    m_singleBtn->setChecked(true);
-    rebuildGrid();
-    refreshNavButtons();
     applyHostState();
-}
-
-void GroupWindow::setGroupControl(bool enabled)
-{
-    m_groupMode = enabled;
-    if (m_syncCheck) {
-        m_syncCheck->setChecked(enabled);
-    }
-    applyHostState();
-}
-
-void GroupWindow::onNavButtonClicked()
-{
-    QPushButton *btn = qobject_cast<QPushButton *>(sender());
-    if (!btn) {
-        return;
-    }
-    showSingle(btn->property("serial").toString());
-}
-
-void GroupWindow::onModeGrid()
-{
-    showGrid();
-}
-
-void GroupWindow::onModeSingle()
-{
-    if (m_activeSerial.isEmpty()) {
-        return;
-    }
-    showSingle(m_activeSerial);
-}
-
-void GroupWindow::onSyncToggled(bool checked)
-{
-    m_groupMode = checked;
-    applyHostState();
-}
-
-void GroupWindow::onBroadcastBack()
-{
-    for (const QString &serial : m_order) {
-        if (auto d = device(serial)) d->postGoBack();
-    }
-}
-
-void GroupWindow::onBroadcastHome()
-{
-    for (const QString &serial : m_order) {
-        if (auto d = device(serial)) d->postGoHome();
-    }
-}
-
-void GroupWindow::onBroadcastMenu()
-{
-    for (const QString &serial : m_order) {
-        if (auto d = device(serial)) d->postGoMenu();
-    }
-}
-
-void GroupWindow::onBroadcastPower()
-{
-    for (const QString &serial : m_order) {
-        if (auto d = device(serial)) d->postPower();
-    }
 }

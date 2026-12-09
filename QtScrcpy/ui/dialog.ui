@@ -931,7 +931,7 @@
          </sizepolicy>
         </property>
         <property name="title">
-         <string>USB line</string>
+         <string>Device Control</string>
         </property>
         <layout class="QVBoxLayout" name="verticalLayout">
          <item>
