@@ -68,8 +68,8 @@ QStringList LanScanner::neighborHosts(const QStringList &prefixes)
         return result;
     }();
 
-    for (const QString &line : output.split('\n', QString::SkipEmptyParts)) {
-        const QStringList cols = line.trimmed().split(QRegExp("\\s+"), QString::SkipEmptyParts);
+    for (const QString &line : output.split('\n', Qt::SkipEmptyParts)) {
+        const QStringList cols = line.trimmed().split(QRegExp("\\s+"), Qt::SkipEmptyParts);
         if (cols.size() < 2) {
             continue;
         }
