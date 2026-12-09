@@ -36,6 +36,12 @@ public:
     void switchFullScreen();
     bool isHost();
 
+    // 群控大屏：把投屏画面作为子控件嵌入到同一个窗口里，而不是各自弹出独立窗口
+    void setEmbedded(bool embedded);
+    bool isEmbedded() const { return m_embedded; }
+    // 群控同步：当前设备是否为主控端（主控端的操作会广播给其它设备）
+    void setHost(bool host);
+
 private:
     void onFrame(int width, int height, uint8_t* dataY, uint8_t* dataU, uint8_t* dataV,
                  int linesizeY, int linesizeU, int linesizeV) override;
@@ -112,6 +118,10 @@ private:
 
     //Whether to display the toolbar when connecting a device.
     bool show_toolbar = true;
+    // 群控大屏嵌入模式：禁用顶层窗口特有行为（拖动/置顶/越界回收/独立工具栏）
+    bool m_embedded = false;
+    // 嵌入模式下的群控主控标记（不依赖 ToolForm）
+    bool m_embeddedHost = false;
 };
 
 #endif // VIDEOFORM_H

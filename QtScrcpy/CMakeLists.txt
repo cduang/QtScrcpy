@@ -198,10 +198,19 @@ set(QC_GROUP_CONTROLLER
 )
 source_group(groupcontroller FILES ${QC_GROUP_CONTROLLER})
 
+# group control wall (single-window multi-device)
+set(QC_GROUP_WINDOW
+    groupwindow/groupwindow.h
+    groupwindow/groupwindow.cpp
+)
+source_group(groupwindow FILES ${QC_GROUP_WINDOW})
+
 # util
 set(QC_UTIL_SOURCES
     util/config.h
     util/config.cpp
+    util/lanscanner.h
+    util/lanscanner.cpp
     util/mousetap/mousetap.h
     util/mousetap/mousetap.cpp
     util/singleinstance.h
@@ -277,6 +286,7 @@ set(QC_PROJECT_SOURCES
     ${QC_UTIL_SOURCES}
     ${QC_MAIN_SOURCES}
     ${QC_GROUP_CONTROLLER}
+    ${QC_GROUP_WINDOW}
     ${QC_PLANTFORM_SOURCES}
     ${QC_AUDIO_SOURCES}
 )
@@ -305,6 +315,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE util)
 target_include_directories(${PROJECT_NAME} PRIVATE uibase)
 target_include_directories(${PROJECT_NAME} PRIVATE ui)
 target_include_directories(${PROJECT_NAME} PRIVATE render)
+target_include_directories(${PROJECT_NAME} PRIVATE groupwindow)
 
 # output dir
 # https://cmake.org/cmake/help/latest/prop_gbl/GENERATOR_IS_MULTI_CONFIG.html

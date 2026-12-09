@@ -1,4 +1,4 @@
-// #include <QDesktopWidget>
+﻿// #include <QDesktopWidget>
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QLabel>
@@ -25,6 +25,7 @@
 #include "mousetap/mousetap.h"
 #include "ui_videoform.h"
 #include "videoform.h"
+#include "../groupcontroller/groupcontroller.h"
 
 #ifdef Q_OS_MACOS
 #include "metalvideowindow.h"
@@ -290,6 +291,10 @@ bool VideoForm::isRectOnAnyScreen(const QRect &rect) const
 
 void VideoForm::ensureOnScreen()
 {
+    // 嵌入模式下位置由父布局决定，不做屏幕边界回收
+    if (m_embedded) {
+        return;
+    }
     // 全屏状态下由系统接管，不必干预
     if (isFullScreen()) {
         return;
@@ -578,6 +583,10 @@ void VideoForm::updateShowSize(const QSize &newSize)
         m_widthHeightRatio = 1.0f * newSize.width() / newSize.height();
         ui->keepRatioWidget->setWidthHeightRatio(m_widthHeightRatio);
 
+        if (m_embedded) {
+            // 嵌入模式由群控大屏的布局负责尺寸，不做独立窗口的缩放/居中
+            return;
+        }
         bool vertical = m_widthHeightRatio < 1.0f ? true : false;
         QSize showSize = newSize;
         QRect screenRect = getScreenRect();
@@ -633,6 +642,9 @@ void VideoForm::onVideoSessionChanged(const QSize &size, bool clientResized)
 
 void VideoForm::switchFullScreen()
 {
+    if (m_embedded) {
+        return;
+    }
     if (isFullScreen()) {
         // 横屏全屏铺满全屏，恢复时，恢复保持宽高比
         if (m_widthHeightRatio > 1.0f) {
@@ -686,10 +698,27 @@ void VideoForm::switchFullScreen()
 
 bool VideoForm::isHost()
 {
+    if (m_embedded) {
+        return m_embeddedHost;
+    }
     if (!m_toolForm) {
         return false;
     }
     return m_toolForm->isHost();
+}
+
+void VideoForm::setEmbedded(bool embedded)
+{
+    m_embedded = embedded;
+}
+
+void VideoForm::setHost(bool host)
+{
+    if (!m_embedded) {
+        return;
+    }
+    m_embeddedHost = host;
+    GroupController::instance().updateDeviceState(m_serial);
 }
 
 void VideoForm::updateFPS(quint32 fps)
@@ -702,6 +731,9 @@ void VideoForm::updateFPS(quint32 fps)
 
 void VideoForm::grabCursor(bool grab)
 {
+    if (m_embedded) {
+        return;
+    }
     QRect rc = getGrabCursorRect();
     MouseTap::getInstance()->enableMouseEventTap(rc, grab);
 }
@@ -737,6 +769,9 @@ void VideoForm::onFrameMetal(void *cvPixelBuffer, int width, int height)
 
 void VideoForm::staysOnTop(bool top)
 {
+    if (m_embedded) {
+        return;
+    }
     bool needShow = false;
     if (isVisible()) {
         needShow = true;
@@ -791,7 +826,7 @@ void VideoForm::mousePressEvent(QMouseEvent *event)
             QString posTip = QString(R"("pos": {"x": %1, "y": %2})").arg(x).arg(y);
             qInfo() << posTip.toStdString().c_str();
         }
-    } else {
+    } else if (!m_embedded) {
         if (event->button() == Qt::LeftButton) {
             m_dragPosition = globalPos.toPoint() - frameGeometry().topLeft();
             event->accept();
@@ -857,7 +892,7 @@ void VideoForm::mouseMoveEvent(QMouseEvent *event)
         QPointF mappedPos = vw->mapFrom(this, localPos.toPoint());
         QMouseEvent newEvent(event->type(), mappedPos, globalPos, event->button(), event->buttons(), event->modifiers());
         emit device->mouseEvent(&newEvent, m_frameSize, vw->size());
-    } else if (!m_dragPosition.isNull()) {
+    } else if (!m_embedded && !m_dragPosition.isNull()) {
         if (event->buttons() & Qt::LeftButton) {
             move(globalPos.toPoint() - m_dragPosition);
             event->accept();
@@ -869,7 +904,7 @@ void VideoForm::mouseDoubleClickEvent(QMouseEvent *event)
 {
     auto device = qsc::IDeviceManage::getInstance().getDevice(m_serial);
     QWidget *vw = videoWidget();
-    if (event->button() == Qt::LeftButton && vw && !vw->geometry().contains(event->pos())) {
+    if (event->button() == Qt::LeftButton && !m_embedded && vw && !vw->geometry().contains(event->pos())) {
         if (!isMaximized()) {
             removeBlackRect();
         }
@@ -968,6 +1003,9 @@ void VideoForm::paintEvent(QPaintEvent *paint)
 void VideoForm::showEvent(QShowEvent *event)
 {
     Q_UNUSED(event)
+    if (m_embedded) {
+        return;
+    }
     // 窗口每次显示时先做一次越界检查，处理"上次退出时窗口位于副屏、
     // 本次启动副屏已不存在"导致窗口出现在屏幕外的情况。
     //
@@ -987,6 +1025,9 @@ void VideoForm::showEvent(QShowEvent *event)
 void VideoForm::resizeEvent(QResizeEvent *event)
 {
     Q_UNUSED(event)
+    if (m_embedded) {
+        return;
+    }
     if (m_flexDisplay) {
         m_pendingDisplaySize = ui->keepRatioWidget->size();
         if (!m_pendingDisplaySize.isEmpty()) {
@@ -1021,6 +1062,9 @@ void VideoForm::resizeEvent(QResizeEvent *event)
 void VideoForm::closeEvent(QCloseEvent *event)
 {
     Q_UNUSED(event)
+    if (m_embedded) {
+        return;
+    }
     auto device = qsc::IDeviceManage::getInstance().getDevice(m_serial);
     if (!device) {
         return;

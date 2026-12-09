@@ -14,6 +14,7 @@
 #include "../QtScrcpyCore/include/QtScrcpyCore.h"
 #include "audio/audiooutput.h"
 #include "presetconfigdialog.h"
+#include "lanscanner.h"
 
 namespace Ui
 {
@@ -40,6 +41,9 @@ public:
     void getIPbyIp();
     // show the main window (e.g. when hidden in the tray) and give it focus
     void bringToFront();
+    // 群控大屏：把设备投屏集中到统一窗口
+    void openGroupWall();
+    void closeGroupWall();
 
 private slots:
     void onDeviceConnected(bool success, const QString& serial, const QString& deviceName, const QSize& size);
@@ -81,6 +85,12 @@ private slots:
 
     void on_videoSourceBox_currentIndexChanged(int index);
     void on_refreshCameraBtn_clicked();
+
+    void on_groupWallBtn_clicked();
+    void on_connectAllBtn_clicked();
+    void on_scanBtn_clicked();
+    void onFoundDevice(const QString &address);
+    void onScanFinished(const QStringList &addresses);
 
     void showIpEditMenu(const QPoint &pos);
 
@@ -149,6 +159,17 @@ private:
     quint32 m_prevBitRate = 2000000;
     int m_prevMaxSizeIndex = 0;
     QPointer<PresetConfigDialog> m_presetDialog;
+
+    void initGroupControlUi();
+    void connectNextDevice();
+    void startServerForSerial(const QString &serial);
+
+    // 群控大屏模式：新连接的设备嵌入到 GroupWindow 而不是各自弹窗
+    bool m_groupWallMode = false;
+    LanScanner m_scanner;
+    QLineEdit *m_groupIpEdits[3] = {nullptr, nullptr, nullptr};
+    QLineEdit *m_groupPortEdit = nullptr;
+    QStringList m_pendingConnects;
 };
 
 #endif // DIALOG_H

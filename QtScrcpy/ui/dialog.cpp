@@ -35,6 +35,7 @@
 #include "ui_dialog.h"
 #include "videoform.h"
 #include "../groupcontroller/groupcontroller.h"
+#include "../groupwindow/groupwindow.h"
 
 #ifdef Q_OS_WIN32
 #include "../util/winutils.h"
@@ -358,6 +359,15 @@ void Dialog::initUI()
     ui->verticalLayout_5->setStretch(3, 0);
     ui->verticalLayout_4->setStretch(2, 1);
     ui->verticalLayout_6->setStretch(0, 1);
+
+    initGroupControlUi();
+
+    // 本项目设备均为固定 IP 的网络设备（端口 5555），隐藏 USB 相关的连接选项：
+    // 一键 USB 连接、一键 WiFi 连接（依赖 USB 中转）、获取 IP、启动 adbd。
+    ui->usbConnectBtn->hide();
+    ui->wifiConnectBtn->hide();
+    ui->getIPBtn->hide();
+    ui->startAdbdBtn->hide();
 }
 
 void Dialog::initAdvancedDisplayUi()
@@ -1259,14 +1269,32 @@ void Dialog::onDeviceConnected(bool success, const QString &serial, const QStrin
     if (!success) {
         return;
     }
-    auto videoForm = new VideoForm(ui->framelessCheck->isChecked(), Config::getInstance().getSkin(), ui->showToolbar->isChecked(), ui->decodeModeBox->currentIndex());
+    QString name = Config::getInstance().getNickName(serial);
+    if (name.isEmpty()) {
+        name = Config::getInstance().getTitle();
+    }
+
+    auto videoForm = new VideoForm(
+        m_groupWallMode ? false : ui->framelessCheck->isChecked(),
+        m_groupWallMode ? false : Config::getInstance().getSkin(),
+        m_groupWallMode ? false : ui->showToolbar->isChecked(),
+        ui->decodeModeBox->currentIndex());
     videoForm->setSerial(serial);
 
     qsc::IDeviceManage::getInstance().getDevice(serial)->setUserData(static_cast<void*>(videoForm));
     qsc::IDeviceManage::getInstance().getDevice(serial)->registerDeviceObserver(videoForm);
 
-
     videoForm->showFPS(ui->fpsCheck->isChecked());
+
+    if (m_groupWallMode) {
+        // 群控大屏：嵌入统一窗口，不设置独立窗口属性/位置
+        videoForm->setEmbedded(true);
+        GroupController::instance().addDevice(serial);
+        GroupWindow::instance().addDevice(serial, name + "\n" + serial, videoForm);
+        GroupWindow::instance().show();
+        GroupWindow::instance().raise();
+        return;
+    }
 
     if (ui->alwaysTopCheck->isChecked()) {
         videoForm->staysOnTop();
@@ -1276,10 +1304,6 @@ void Dialog::onDeviceConnected(bool success, const QString &serial, const QStrin
     // must be show before updateShowSize
     videoForm->show();
 #endif
-    QString name = Config::getInstance().getNickName(serial);
-    if (name.isEmpty()) {
-        name = Config::getInstance().getTitle();
-    }
     videoForm->setWindowTitle(name + "-" + serial);
     videoForm->updateShowSize(size);
 
@@ -1312,6 +1336,9 @@ void Dialog::onDeviceDisconnected(QString serial)
     if (data) {
         VideoForm* vf = static_cast<VideoForm*>(data);
         qsc::IDeviceManage::getInstance().getDevice(serial)->deRegisterDeviceObserver(vf);
+        if (vf->isEmbedded()) {
+            GroupWindow::instance().removeDevice(serial);
+        }
         vf->close();
         vf->deleteLater();
     }
@@ -1780,4 +1807,175 @@ void Dialog::syncPresetLevelToUi()
     if (maxSizeIdx >= 0) {
         ui->maxSizeBox->setCurrentIndex(maxSizeIdx);
     }
+}
+
+// ---------------------------------------------------------------------------
+// 群控大屏 / 批量连接 / 局域网扫描
+// ---------------------------------------------------------------------------
+void Dialog::initGroupControlUi()
+{
+    auto *group = new QGroupBox(tr("Group Control Wall"), this);
+    auto *layout = new QVBoxLayout(group);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
+
+    const QString defaults[3] = {"192.168.10.100", "192.168.10.101", "192.168.10.102"};
+    for (int i = 0; i < 3; ++i) {
+        auto *row = new QHBoxLayout();
+        auto *label = new QLabel(tr("Device %1").arg(i + 1), group);
+        label->setMinimumWidth(56);
+        m_groupIpEdits[i] = new QLineEdit(defaults[i], group);
+        m_groupIpEdits[i]->setPlaceholderText(tr("Device IP"));
+        row->addWidget(label);
+        row->addWidget(m_groupIpEdits[i]);
+        if (i == 0) {
+            m_groupPortEdit = new QLineEdit("5555", group);
+            m_groupPortEdit->setMaximumWidth(70);
+            m_groupPortEdit->setToolTip(tr("ADB port"));
+            row->addWidget(m_groupPortEdit);
+        } else {
+            row->addSpacing(74);
+        }
+        layout->addLayout(row);
+    }
+
+    auto *buttons = new QHBoxLayout();
+    auto *scanBtn = new QPushButton(tr("Scan LAN"), group);
+    scanBtn->setObjectName("scanBtn");
+    connect(scanBtn, &QPushButton::clicked, this, &Dialog::on_scanBtn_clicked);
+
+    auto *connectAllBtn = new QPushButton(tr("Connect All"), group);
+    connectAllBtn->setObjectName("connectAllBtn");
+    connect(connectAllBtn, &QPushButton::clicked, this, &Dialog::on_connectAllBtn_clicked);
+
+    auto *groupWallBtn = new QPushButton(tr("Open Wall"), group);
+    groupWallBtn->setObjectName("groupWallBtn");
+    connect(groupWallBtn, &QPushButton::clicked, this, &Dialog::on_groupWallBtn_clicked);
+
+    buttons->addWidget(scanBtn);
+    buttons->addWidget(connectAllBtn);
+    buttons->addWidget(groupWallBtn);
+    layout->addLayout(buttons);
+
+    connect(&m_scanner, &LanScanner::deviceFound, this, &Dialog::onFoundDevice);
+    connect(&m_scanner, &LanScanner::scanFinished, this, &Dialog::onScanFinished);
+
+    ui->verticalLayout_5->insertWidget(1, group);
+}
+
+void Dialog::openGroupWall()
+{
+    m_groupWallMode = true;
+    GroupWindow::instance().show();
+    GroupWindow::instance().raise();
+    GroupWindow::instance().activateWindow();
+}
+
+void Dialog::closeGroupWall()
+{
+    m_groupWallMode = false;
+    GroupWindow::instance().hide();
+}
+
+void Dialog::on_groupWallBtn_clicked()
+{
+    openGroupWall();
+}
+
+void Dialog::on_scanBtn_clicked()
+{
+    if (m_scanner.isRunning()) {
+        outLog(tr("scan already running"));
+        return;
+    }
+    QString base = m_groupIpEdits[0] ? m_groupIpEdits[0]->text().trimmed() : QString();
+    if (base.isEmpty()) {
+        base = "192.168.10.100";
+    }
+    quint16 port = 5555;
+    if (m_groupPortEdit && !m_groupPortEdit->text().trimmed().isEmpty()) {
+        port = static_cast<quint16>(m_groupPortEdit->text().trimmed().toUShort());
+    }
+    outLog(tr("scanning %1.x for port %2 ...").arg(base.section('.', 0, 2)).arg(port));
+    m_scanner.start(base, port, 1200);
+}
+
+void Dialog::onFoundDevice(const QString &address)
+{
+    outLog("found: " + address, false);
+}
+
+void Dialog::onScanFinished(const QStringList &addresses)
+{
+    outLog(tr("scan finished, %1 found").arg(addresses.size()));
+    for (int i = 0; i < 3 && i < addresses.size(); ++i) {
+        if (m_groupIpEdits[i]) {
+            m_groupIpEdits[i]->setText(addresses.at(i).section(':', 0, 0));
+        }
+    }
+}
+
+void Dialog::on_connectAllBtn_clicked()
+{
+    openGroupWall();
+
+    m_pendingConnects.clear();
+    for (int i = 0; i < 3; ++i) {
+        QString ip = m_groupIpEdits[i] ? m_groupIpEdits[i]->text().trimmed() : QString();
+        if (!ip.isEmpty()) {
+            m_pendingConnects.append(ip);
+        }
+    }
+    if (m_pendingConnects.isEmpty()) {
+        outLog(tr("no device configured"));
+        return;
+    }
+    connectNextDevice();
+}
+
+void Dialog::connectNextDevice()
+{
+    if (m_pendingConnects.isEmpty()) {
+        return;
+    }
+    QString ip = m_pendingConnects.takeFirst();
+    QString port = m_groupPortEdit ? m_groupPortEdit->text().trimmed() : QString("5555");
+    if (port.isEmpty()) {
+        port = "5555";
+    }
+    const QString serial = ip + ":" + port;
+
+    outLog(tr("connecting ") + serial, false);
+    auto *adb = new qsc::AdbProcess(this);
+    connect(adb, &qsc::AdbProcess::adbProcessResult, this,
+            [this, adb, serial](qsc::AdbProcess::ADB_EXEC_RESULT result) {
+                adb->deleteLater();
+                if (result == qsc::AdbProcess::AER_SUCCESS_EXEC
+                        || result == qsc::AdbProcess::AER_ERROR_EXEC) {
+                    // adb connect 对已连接设备会返回错误文本，但设备实际可用，继续尝试启动服务
+                    startServerForSerial(serial);
+                }
+                QTimer::singleShot(300, this, &Dialog::connectNextDevice);
+            });
+    adb->execute("", QStringList() << "connect" << serial);
+}
+
+void Dialog::startServerForSerial(const QString &serial)
+{
+    if (serial.isEmpty()) {
+        return;
+    }
+    if (qsc::IDeviceManage::getInstance().getDevice(serial)) {
+        outLog(tr("already connected: ") + serial, false);
+        return;
+    }
+    int index = ui->serialBox->findText(serial);
+    if (index < 0) {
+        ui->serialBox->addItem(serial);
+        index = ui->serialBox->findText(serial);
+    }
+    if (index >= 0) {
+        ui->serialBox->setCurrentIndex(index);
+    }
+    on_startServerBtn_clicked();
 }
