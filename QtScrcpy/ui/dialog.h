@@ -8,6 +8,7 @@
 #include <QSystemTrayIcon>
 #include <QListWidget>
 #include <QList>
+#include <QHash>
 #include <QTimer>
 
 
@@ -185,6 +186,9 @@ private:
     QStringList m_pendingConnects;
     // 已入队的 serial，用于跨"扫描发现"和"adb 发现"去重
     QStringList m_enqueuedSerials;
+    // 每台设备分配独立的 reverse 本地端口，避免多设备同时 listen 同一端口冲突
+    QHash<QString, quint16> m_serialPorts;
+    quint16 m_nextLocalPort = 27183;
 };
 
 #endif // DIALOG_H

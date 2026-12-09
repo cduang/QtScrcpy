@@ -848,6 +848,17 @@ void Dialog::on_startServerBtn_clicked()
     quint16 videoSize = ui->maxSizeBox->currentText().trimmed().toUShort();
     qsc::DeviceParams params;
     params.serial = ui->serialBox->currentText().trimmed();
+    // 每台设备分配独立的 reverse 本地端口：多设备同时启动时若共用默认 27183，
+    // PC 端 server 会 "Could not listen on port" 冲突，导致只有第一台能出画面。
+    // 同一 serial 复用已分配端口，保证重连稳定；端口用尽则从头循环。
+    if (!m_serialPorts.contains(params.serial)) {
+        if (m_nextLocalPort >= 27183 + 100) {
+            m_nextLocalPort = 27183;
+        }
+        m_serialPorts.insert(params.serial, m_nextLocalPort++);
+    }
+    params.localPort = m_serialPorts.value(params.serial);
+    outLog(tr("local port ") + QString::number(params.localPort) + " for " + params.serial, false);
     params.maxSize = videoSize;
     params.bitRate = getBitRate();
     // on devices with Android >= 10, the capture frame rate can be limited

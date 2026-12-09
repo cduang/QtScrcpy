@@ -8,6 +8,7 @@
 #include <QSizePolicy>
 #include <QLayoutItem>
 #include <QTimer>
+#include <QResizeEvent>
 
 #include "../ui/videoform.h"
 #include "../ui/toolform.h"
@@ -15,22 +16,47 @@
 // ---------------------------------------------------------------------------
 // DeviceCell：左侧投屏 + 右侧原生工具栏
 // ---------------------------------------------------------------------------
-DeviceCell::DeviceCell(const QString &serial, const QString &label, QWidget *parent)
-    : QWidget(parent), m_serial(serial), m_label(label)
+DeviceCell::DeviceCell(const QString &serial, const QString &label, int index, QWidget *parent)
+    : QWidget(parent), m_serial(serial), m_label(label), m_index(index)
 {
     m_root = new QVBoxLayout(this);
     m_root->setContentsMargins(4, 4, 4, 4);
-    m_root->setSpacing(4);
+    m_root->setSpacing(0);
 
-    m_titleLabel = new QLabel(m_label, this);
-    m_titleLabel->setAlignment(Qt::AlignCenter);
-    m_root->addWidget(m_titleLabel);
-
-    // 横向排布：投屏画面在左，原生侧边工具栏在右
+    // 横向排布：投屏画面（含叠加标签）在左，原生侧边工具栏在右
     m_videoRow = new QHBoxLayout();
     m_videoRow->setContentsMargins(0, 0, 0, 0);
     m_videoRow->setSpacing(2);
     m_root->addLayout(m_videoRow, 1);
+
+    // 画面容器：视频作为子控件，信息标签浮在其上方
+    m_videoHost = new QWidget(this);
+    auto *hostLayout = new QVBoxLayout(m_videoHost);
+    hostLayout->setContentsMargins(0, 0, 0, 0);
+    hostLayout->setSpacing(0);
+    m_videoRow->addWidget(m_videoHost, 1);
+
+    // 半透明信息浮层：编号 + 设备名 + IP（不拦截鼠标，避免影响投屏操作）
+    m_titleLabel = new QLabel(m_videoHost);
+    m_titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_titleLabel->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    m_titleLabel->setWordWrap(true);
+
+    QString deviceName = m_label.section('\n', 0, 0);
+    QString ip = serial.section(':', 0, 0);
+    if (deviceName.isEmpty()) {
+        deviceName = tr("Device");
+    }
+    m_titleLabel->setText(
+        QString("<div style='color:#ffffff;'>"
+                "<span style='font-size:26px;font-weight:bold;'>%1</span><br>"
+                "<span style='font-size:17px;font-weight:bold;'>%2</span><br>"
+                "<span style='font-size:13px;'>%3</span>"
+                "</div>")
+            .arg(QString("%1").arg(m_index + 1, 2, 10, QChar('0')), deviceName.toHtmlEscaped(), ip.toHtmlEscaped()));
+    m_titleLabel->setStyleSheet(
+        "background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(0,0,0,150), stop:1 rgba(0,0,0,0));"
+        "padding: 4px 10px 14px 10px; border-radius: 6px;");
 
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     updateStyle();
@@ -42,8 +68,12 @@ void DeviceCell::setVideoForm(VideoForm *form)
     if (!form) {
         return;
     }
-    // 投屏画面占满剩余宽度
-    m_videoRow->addWidget(form, 1);
+    // 投屏画面占满容器（信息浮层已作为同容器子控件叠在上方）
+    QVBoxLayout *hostLayout = qobject_cast<QVBoxLayout *>(m_videoHost->layout());
+    if (hostLayout) {
+        hostLayout->addWidget(form, 1);
+    }
+    m_titleLabel->raise();
 
     // 原生的侧边工具栏（返回/主页/菜单/电源/音量等，均带 tooltip）
     ToolForm *tool = form->embeddedToolForm();
@@ -62,15 +92,22 @@ void DeviceCell::setActive(bool active)
     updateStyle();
 }
 
+void DeviceCell::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (m_videoHost && m_titleLabel) {
+        // 浮层宽度贴合画面容器，高度自适应内容
+        m_titleLabel->setGeometry(0, 0, m_videoHost->width(), m_titleLabel->sizeHint().height());
+        m_titleLabel->raise();
+    }
+}
+
 void DeviceCell::updateStyle()
 {
     if (m_active) {
-        setStyleSheet("DeviceCell { border: 2px solid #0078d4; background: #232323; border-radius: 6px; }");
+        setStyleSheet("DeviceCell { border: 2px solid #4fc3f7; background: #232323; border-radius: 10px; }");
     } else {
-        setStyleSheet("DeviceCell { border: 1px solid #3c3c3c; background: #1e1e1e; border-radius: 6px; }");
-    }
-    if (m_titleLabel) {
-        m_titleLabel->setStyleSheet(m_active ? "color: #4fc3f7; font-weight: bold;" : "color: #cccccc;");
+        setStyleSheet("DeviceCell { border: 2px solid #000000; background: #1e1e1e; border-radius: 10px; }");
     }
 }
 
@@ -122,12 +159,13 @@ void GroupWindow::addDevice(const QString &serial, const QString &label, VideoFo
         return;
     }
 
-    DeviceCell *cell = new DeviceCell(serial, label, m_page);
-    cell->setVideoForm(form);
-    m_cells.insert(serial, cell);
     if (!m_order.contains(serial)) {
         m_order.append(serial);
     }
+    const int index = m_order.indexOf(serial);
+    DeviceCell *cell = new DeviceCell(serial, label, index, m_page);
+    cell->setVideoForm(form);
+    m_cells.insert(serial, cell);
     rebuildLayout();
     applyHostState();
 }

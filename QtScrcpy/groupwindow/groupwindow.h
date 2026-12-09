@@ -11,6 +11,7 @@ class VideoForm;
 class QHBoxLayout;
 class QVBoxLayout;
 class QLabel;
+class QResizeEvent;
 
 // 单台设备的显示单元：左侧投屏画面 + 右侧原生侧边工具栏（带 tooltip）。
 // 主控状态由原生工具栏的 group control 按钮切换，边框高亮仅作提示。
@@ -18,7 +19,7 @@ class DeviceCell : public QWidget
 {
     Q_OBJECT
 public:
-    explicit DeviceCell(const QString &serial, const QString &label, QWidget *parent = nullptr);
+    explicit DeviceCell(const QString &serial, const QString &label, int index, QWidget *parent = nullptr);
     void setVideoForm(VideoForm *form);
     VideoForm *videoForm() const { return m_videoForm; }
     QString label() const { return m_label; }
@@ -26,14 +27,17 @@ public:
 
 private:
     void updateStyle();
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     QString m_serial;
     QString m_label;
+    int m_index = 0;
     VideoForm *m_videoForm = nullptr;
-    QLabel *m_titleLabel = nullptr;
+    QLabel *m_titleLabel = nullptr;   // 叠加在画面上的半透明信息标签（编号+名称+IP）
     QVBoxLayout *m_root = nullptr;
     QHBoxLayout *m_videoRow = nullptr;
+    QWidget *m_videoHost = nullptr;   // 画面承载容器，标签浮在其上
     bool m_active = false;
 };
 
